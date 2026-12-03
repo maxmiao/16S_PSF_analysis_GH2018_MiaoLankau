@@ -1,0 +1,480 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+
+```{r}
+library(vegan)
+library(tidyverse)
+library(phyloseq)
+library(ggplot2)
+library(RColorBrewer)
+library(DESeq2)
+library(reshape2)
+library(emmeans)
+library(lme4)
+library(lmerTest)
+library(ggpubr)
+```
+
+
+```{r}
+ps1 = readRDS("/Users/maxmiao/Library/CloudStorage/Box-Box/Lankau_Lab/Ch3_Greenhouse_Exmpt_2018/Phyloseq_analysis/ps1_AlphaDiv_02182026.RDS")
+
+ps1.clean <- subset_samples(ps1, Soil_type.x != "Sterile")
+
+```
+
+
+```{r}
+singleton_counts <- taxa_sums(ps1.clean) == 1
+table(singleton_counts)
+# TRUE = singletons, FALSE = non-singletons
+```
+We have 8048 ASVs that are singletons vs 16 that are not. 
+
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(phyloseq)
+library(multcompView)
+
+
+# 0. Subset data and set factor levels
+ps1.clean_i135 <- subset_samples(ps1.clean, Iteration %in% c(1, 3, 5))
+
+p_base <- plot_richness(ps1.clean_i135, measures = c("Chao1"), x = "Clade")
+plot_data <- p_base$data %>%
+  mutate(
+    Iteration = factor(Iteration, levels = c(1, 3, 5)),
+    Clade = factor(Clade, levels = c("A", "C", "M"))
+  )
+
+dodge_w <- position_dodge(width = 0.82)
+
+# Helper: pairwise BH-adjusted Wilcoxon -> CLD letters
+get_cld_letters <- function(df, group_col, alpha = 0.05) {
+  pw <- pairwise.wilcox.test(
+    x = df$value,
+    g = df[[group_col]],
+    p.adjust.method = "BH",
+    exact = FALSE
+  )
+  
+  groups <- levels(df[[group_col]])
+  p_mat <- matrix(1, nrow = length(groups), ncol = length(groups),
+                  dimnames = list(groups, groups))
+  
+  pw_mat <- pw$p.value
+  for (r in rownames(pw_mat)) {
+    for (c in colnames(pw_mat)) {
+      val <- pw_mat[r, c]
+      if (!is.na(val)) {
+        p_mat[r, c] <- val
+        p_mat[c, r] <- val
+      }
+    }
+  }
+  
+  cld <- multcompView::multcompLetters(p_mat, threshold = alpha)$Letters
+  data.frame(
+    group = names(cld),
+    letter = as.character(cld),
+    stringsAsFactors = FALSE
+  )
+}
+
+# 1. Within-Clade letters (compare Iterations 1, 3, 5 inside each Clade) -> lowercase
+within_letters <- plot_data %>%
+  group_by(Clade) %>%
+  group_modify(~ {
+    res <- get_cld_letters(.x, "Iteration", alpha = 0.05)
+    names(res)[names(res) == "group"] <- "Iteration"
+    mutate(res, cld_within = tolower(letter)) %>% select(-letter)
+  }) %>%
+  ungroup() %>%
+  mutate(Iteration = factor(Iteration, levels = levels(plot_data$Iteration)))
+
+# 2. Across-Clade letters (compare Clades A, C, M within each Iteration) -> UPPERCASE
+across_letters <- plot_data %>%
+  group_by(Iteration) %>%
+  group_modify(~ {
+    res <- get_cld_letters(.x, "Clade", alpha = 0.05)
+    names(res)[names(res) == "group"] <- "Clade"
+    mutate(res, cld_across = toupper(letter)) %>% select(-letter)
+  }) %>%
+  ungroup() %>%
+  mutate(Clade = factor(Clade, levels = levels(plot_data$Clade)))
+
+# 3. Summary stats + label positions
+label_data <- plot_data %>%
+  group_by(Clade, Iteration) %>%
+  summarize(
+    mean_val = mean(value, na.rm = TRUE),
+    se_val   = sd(value, na.rm = TRUE) / sqrt(n()),
+    max_val  = max(value, na.rm = TRUE),
+    .groups  = "drop"
+  ) %>%
+  left_join(within_letters, by = c("Clade", "Iteration")) %>%
+  left_join(across_letters, by = c("Clade", "Iteration")) %>%
+  mutate(
+    stat_text  = paste0(round(mean_val, 1), " ± ", round(se_val, 1)),
+    y_stat     = max_val * 1.04,
+    y_within   = max_val * 1.2, # lowercase: Iteration within Clade
+    y_across   = max_val * 1.3  # UPPERCASE: Clade within Iteration
+  )
+
+# 4. Plot
+Plot_i135_Chao1 <- ggplot(plot_data, aes(x = Clade, y = value, fill = Iteration)) +
+  
+  geom_boxplot(
+    position = dodge_w,
+    alpha = 0.75,
+    outlier.shape = NA,
+    color = "black",
+    width = 0.65
+  ) +
+  
+  geom_point(
+    position = position_jitterdodge(jitter.width = 0.12, dodge.width = 0.82),
+    color = "grey35",
+    alpha = 0.35,
+    size = 1.3
+  ) +
+  
+  # Mean ± SE
+  geom_text(
+    data = label_data,
+    aes(x = Clade, y = y_stat, label = stat_text, group = Iteration),
+    position = dodge_w,
+    vjust = 0,
+    size = 2.6,
+    fontface = "bold",
+    color = "black"
+  ) +
+  
+  # Lowercase = Iteration differences within each Clade
+  geom_text(
+    data = label_data,
+    aes(x = Clade, y = y_within, label = cld_within, group = Iteration),
+    position = dodge_w,
+    vjust = 0,
+    size = 3.2,
+    fontface = "bold",
+    color = "black"
+  ) +
+  
+  # UPPERCASE = Clade differences within each Iteration (distinct color to separate layers)
+  geom_text(
+    data = label_data,
+    aes(x = Clade, y = y_across, label = cld_across, group = Iteration),
+    position = dodge_w,
+    vjust = 0,
+    size = 3.2,
+    fontface = "bold",
+    color = "#1B4F72"
+  ) +
+  
+  scale_y_continuous(expand = expansion(mult = c(0.05, 0.28))) +
+  scale_x_discrete(labels = c(
+    A = "Andigenum",
+    C = "Chiletanum",
+    M = "N. American"
+  )) +
+  scale_fill_brewer(palette = "Set2", name = "Iteration") +
+  theme_classic(base_size = 14) +
+  theme(
+    axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1, color = "black"),
+    axis.text.y = element_text(color = "black"),
+    legend.position = "right",
+    panel.grid = element_blank()
+  ) +
+  labs(
+    x = "Clade",
+    y = "Chao1",
+    #caption = "Lowercase letters: Wilcoxon (BH) across Iterations within Clade. Uppercase letters: Wilcoxon (BH) across Clades within Iteration."
+  )
+
+Plot_i135_Chao1
+```
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(phyloseq)
+library(multcompView)
+
+# 0. Subset data and set factor levels
+ps1.clean_i135 <- subset_samples(ps1.clean, Iteration %in% c(1, 3, 5))
+
+p_base <- plot_richness(ps1.clean_i135, measures = c("Shannon"), x = "Clade")
+plot_data <- p_base$data %>%
+  mutate(
+    Iteration = factor(Iteration, levels = c(1, 3, 5)),
+    Clade = factor(Clade, levels = c("A", "C", "M"))
+  )
+
+dodge_w <- position_dodge(width = 0.82)
+
+# Helper: pairwise BH-adjusted Wilcoxon -> CLD letters
+get_cld_letters <- function(df, group_col, alpha = 0.05) {
+  pw <- pairwise.wilcox.test(
+    x = df$value,
+    g = df[[group_col]],
+    p.adjust.method = "BH",
+    exact = FALSE
+  )
+  
+  groups <- levels(df[[group_col]])
+  p_mat <- matrix(1, nrow = length(groups), ncol = length(groups),
+                  dimnames = list(groups, groups))
+  
+  pw_mat <- pw$p.value
+  for (r in rownames(pw_mat)) {
+    for (c in colnames(pw_mat)) {
+      val <- pw_mat[r, c]
+      if (!is.na(val)) {
+        p_mat[r, c] <- val
+        p_mat[c, r] <- val
+      }
+    }
+  }
+  
+  cld <- multcompView::multcompLetters(p_mat, threshold = alpha)$Letters
+  data.frame(
+    group = names(cld),
+    letter = as.character(cld),
+    stringsAsFactors = FALSE
+  )
+}
+
+# 1. Within-Clade letters (compare Iterations 1, 3, 5 inside each Clade) -> lowercase
+within_letters <- plot_data %>%
+  group_by(Clade) %>%
+  group_modify(~ {
+    res <- get_cld_letters(.x, "Iteration", alpha = 0.05)
+    names(res)[names(res) == "group"] <- "Iteration"
+    mutate(res, cld_within = tolower(letter)) %>% select(-letter)
+  }) %>%
+  ungroup() %>%
+  mutate(Iteration = factor(Iteration, levels = levels(plot_data$Iteration)))
+
+# 2. Across-Clade letters (compare Clades A, C, M within each Iteration) -> UPPERCASE
+across_letters <- plot_data %>%
+  group_by(Iteration) %>%
+  group_modify(~ {
+    res <- get_cld_letters(.x, "Clade", alpha = 0.05)
+    names(res)[names(res) == "group"] <- "Clade"
+    mutate(res, cld_across = toupper(letter)) %>% select(-letter)
+  }) %>%
+  ungroup() %>%
+  mutate(Clade = factor(Clade, levels = levels(plot_data$Clade)))
+
+# 3. Summary stats + label positions
+label_data <- plot_data %>%
+  group_by(Clade, Iteration) %>%
+  summarize(
+    mean_val = mean(value, na.rm = TRUE),
+    se_val   = sd(value, na.rm = TRUE) / sqrt(n()),
+    max_val  = max(value, na.rm = TRUE),
+    .groups  = "drop"
+  ) %>%
+  left_join(within_letters, by = c("Clade", "Iteration")) %>%
+  left_join(across_letters, by = c("Clade", "Iteration")) %>%
+  mutate(
+    stat_text  = paste0(round(mean_val, 1), " ± ", round(se_val, 1)),
+    y_stat     = max_val * 1.04,
+    y_within   = max_val * 1.2, # lowercase: Iteration within Clade
+    y_across   = max_val * 1.3  # UPPERCASE: Clade within Iteration
+  )
+
+# 4. Plot
+Plot_i135_Shannon <- ggplot(plot_data, aes(x = Clade, y = value, fill = Iteration)) +
+  
+  geom_boxplot(
+    position = dodge_w,
+    alpha = 0.75,
+    outlier.shape = NA,
+    color = "black",
+    width = 0.65
+  ) +
+  
+  geom_point(
+    position = position_jitterdodge(jitter.width = 0.12, dodge.width = 0.82),
+    color = "grey35",
+    alpha = 0.35,
+    size = 1.3
+  ) +
+  
+  # Mean ± SE
+  geom_text(
+    data = label_data,
+    aes(x = Clade, y = y_stat, label = stat_text, group = Iteration),
+    position = dodge_w,
+    vjust = 0,
+    size = 2.6,
+    fontface = "bold",
+    color = "black"
+  ) +
+  
+  # Lowercase = Iteration differences within each Clade
+  geom_text(
+    data = label_data,
+    aes(x = Clade, y = y_within, label = cld_within, group = Iteration),
+    position = dodge_w,
+    vjust = 0,
+    size = 3.2,
+    fontface = "bold",
+    color = "black"
+  ) +
+  
+  # UPPERCASE = Clade differences within each Iteration (distinct color to separate layers)
+  geom_text(
+    data = label_data,
+    aes(x = Clade, y = y_across, label = cld_across, group = Iteration),
+    position = dodge_w,
+    vjust = 0,
+    size = 3.2,
+    fontface = "bold",
+    color = "#1B4F72"
+  ) +
+  
+  scale_y_continuous(expand = expansion(mult = c(0.05, 0.28))) +
+  scale_x_discrete(labels = c(
+    A = "Andigenum",
+    C = "Chiletanum",
+    M = "N. American"
+  )) +
+  scale_fill_brewer(palette = "Set2", name = "Iteration") +
+  theme_classic(base_size = 14) +
+  theme(
+    axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1, color = "black"),
+    axis.text.y = element_text(color = "black"),
+    legend.position = "right",
+    panel.grid = element_blank()
+  ) +
+  labs(
+    x = "Clade",
+    y = "Shannon Diversity",
+    #caption = "Lowercase letters: Wilcoxon (BH) across Iterations within Clade. Uppercase letters: Wilcoxon (BH) across Clades within Iteration."
+  )
+
+Plot_i135_Shannon
+```
+
+
+
+```{r}
+library(cowplot)
+
+final_combined_plot <- plot_grid(
+  Plot_i135_Chao1, Plot_i135_Shannon,
+  ncol = 1,                 # Stack vertically
+  labels = c("A", "B"),     # Add clean panel labels
+  label_size = 18,          # Make labels distinct
+  label_fontface = "bold",
+  align = "v"               # Perfectly align axes vertically
+)
+
+final_combined_plot
+
+ggsave(
+  filename = "Alpha_Div_05192026.pdf", # Export as vector PDF for perfect crispness
+  plot = final_combined_plot,
+  width = 8.5,                            # Standard full-page width in inches
+  height = 10.0,                           # Height tailored for a two-panel stack
+  units = "in",
+  dpi = 300                                # Required academic resolution
+)
+```
+
+
+***
+
+
+*** misc *** 
+
+Let's try calculating Faith's PD since we have built a phylogeny Tree. 
+
+```{r}
+library(ape)
+
+library(phyloseq)
+
+# Extract taxa names
+otu_taxa <- taxa_names(ps1.clean)
+tree_taxa <- phy_tree(ps1.clean)$tip.label
+
+# Check overlap
+length(intersect(otu_taxa, tree_taxa))
+length(otu_taxa)  # total OTUs in your phyloseq object
+length(tree_taxa) # total tips in your tree
+
+phy_tree(ps1.clean)
+is.rooted(phy_tree(ps1.clean))
+```
+
+
+```{r}
+library(picante)
+
+# Convert OTU table to matrix
+otu_mat <- as(otu_table(ps1.clean), "matrix")
+
+# Ensure OTUs are rows
+if(taxa_are_rows(ps1.clean)) {
+  otu_mat <- t(otu_mat)
+}
+
+# Compute Faith's PD
+pd_res <- pd(otu_mat, phy_tree(ps1.clean), include.root = TRUE)
+
+# Add PD to sample metadata
+sample_data(ps1.clean)$Faith_PD <- pd_res$PD
+
+# Add to sample metadata
+sample_data(ps1.clean)$Faith_PD <- pd_res$PD
+
+# Check results
+head(sample_data(ps1.clean)$Faith_PD)
+```
+
+
+```{r}
+# ----------------------------
+# 4. Compute other alpha diversity metrics (Chao1, Shannon)
+# ----------------------------
+rich_df <- estimate_richness(ps1.clean_i5, measures = c("Chao1", "Shannon"))
+
+# Drop standard error columns (se.chao1)
+rich_df <- rich_df[, c("Chao1", "Shannon")]
+
+# Add Faith's PD
+rich_df$Faith_PD <- sample_data(ps1.clean_i5)$Faith_PD
+
+# ----------------------------
+# 5. Add metadata for plotting
+# ----------------------------
+meta_df <- data.frame(sample_data(ps1.clean_i5))
+rich_df$SampleID <- rownames(rich_df)
+rich_df$Treatment <- meta_df$Clade[match(rownames(rich_df), rownames(meta_df))]
+
+# Convert to long format for ggplot
+rich_long <- melt(rich_df, id.vars = c("SampleID", "Treatment"), 
+                  variable.name = "Metric", value.name = "Value")
+
+# ----------------------------
+# 6. Plot alpha diversity
+# ----------------------------
+ggplot(rich_long, aes(x = Treatment, y = Value, fill = Treatment)) +
+  geom_boxplot(alpha = 0.5, outlier.shape = NA) +
+  geom_jitter(width = 0.2, size = 1.5) +
+  facet_wrap(~Metric, scales = "free_y") +
+  theme_bw() +
+  ylab("Alpha Diversity") +
+  xlab("Treatment") +
+  theme(legend.position = "none")
+
+```
+
