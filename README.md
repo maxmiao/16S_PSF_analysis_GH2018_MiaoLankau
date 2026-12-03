@@ -13,7 +13,7 @@ Max Miao<sup>1</sup> and Richard Lankau<sup>2</sup>
 This repository contains all scripts used to generate figures for manuscript.
 
 ## Data Availability
-Raw sequencing data available at NCBI SRA under accession XXXX.
+Raw sequencing data available at on NCBI BioProject: PRJNA1479030
 
 ## Index
 
