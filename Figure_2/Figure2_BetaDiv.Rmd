@@ -1,11 +1,11 @@
 ---
-title: "Figure 1: NMDS ordination plot based on weighted UniFac distance"
+title: "R Notebook: Figure 1"
 output: html_notebook
 ---
 
 
 ```{r}
-ps1 = readRDS("/preprocessing/ps1_BetaDiv_02182026.RDS")
+ps1 = readRDS("/Users/maxmiao/Library/CloudStorage/Box-Box/Lankau_Lab/Ch3_Greenhouse_Exmpt_2018/Phyloseq_analysis/ps1_BetaDiv_02182026.RDS")
 
 ```
 
@@ -72,37 +72,36 @@ run_beta_diversity <- function(ps,
 }
 ```
 
-##Generate NMDS plot
-based on UniFRAC distance: 
+#Weighted UniFRAC distance: 
 
 ##Iteration 1
 ```{r}
 res_nmds <- run_beta_diversity(
-  ps1.clean,
+  ps1,
   subset_var = "Iteration",
   subset_val = 1,
   method = "NMDS",
   distance = "unifrac",
   weighted = TRUE,
   color = "Clade",
-  shape = "Clade"
+  shape = "Soil_type.x"
 )
 
 plot_i1 = res_nmds$plot
 plot_i1
 ```
 
-##Iteration 3
+
 ```{r}
 res_nmds <- run_beta_diversity(
-  ps1.clean,
+  ps1,
   subset_var = "Iteration",
   subset_val = 3,
   method = "NMDS",
   distance = "unifrac",
   weighted = TRUE,
   color = "Clade",
-  shape = "Clade"
+  shape = "Soil_type.x"
 )
 
 plot_i3 = res_nmds$plot
@@ -110,17 +109,17 @@ plot_i3
 ```
 
 
-##Iteration 5
+
 ```{r}
 res_nmds <- run_beta_diversity(
-  ps1.clean,
+  ps1,
   subset_var = "Iteration",
   subset_val = 5,
   method = "NMDS",
   distance = "unifrac",
   weighted = TRUE,
   color = "Clade",
-  shape = "Clade"
+  shape = "Soil_type.x"
 )
 
 plot_i5 = res_nmds$plot
@@ -137,13 +136,14 @@ plot_i1_modified = plot_i1 + theme(legend.position = "none",       # remove lege
 plot_i3_modified = plot_i3 + theme(legend.position = "none",       # remove legend
         plot.title = element_blank())
 
-plot_i5_modified = plot_i5 + theme(plot.title = element_blank())
+plot_i5_modified = plot_i5 + theme(legend.position = "none",       # remove legend
+        plot.title = element_blank())
 
 combined_plot <- plot_grid(plot_i1_modified, plot_i3_modified, plot_i5_modified, labels = c("A", "B", "C"), ncol = 3)
 combined_plot
 ```
 
 ```{r}
-#ggsave("NMDS_grid.pdf", combined_plot, width = 12, height = 4)
+ggsave("NMDS_grid.pdf", combined_plot, width = 12, height = 4, dpi = 600)
 ```
 
